@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.MemoryMappedFiles;
@@ -19,13 +19,10 @@ public unsafe sealed class Ipc : IDisposable {
 	/// <param name="addonId">The ID of the addon to communicate with. Equivalent to the lowercase directory name of the addon. ASCII only, maximum 31 characters.</param>
 	/// <exception cref="ArgumentException">Thrown if the provided addon ID is invalid.</exception>
 	public Ipc(String addonId) {
-		var bytes = Encoding.ASCII.GetBytes(addonId.ToLowerInvariant());
-		if (bytes.Length >= AddonIdSize) {
+		AddonIdBytes = Encoding.ASCII.GetBytes(addonId.ToLowerInvariant());
+		if (AddonIdBytes.Length >= AddonIdSize) {
 			throw new ArgumentException($"Maximum length for addon id is {AddonIdSize - 1} bytes.");
 		}
-
-		AddonIdBytes = new Byte[AddonIdSize];
-		bytes.CopyTo(AddonIdBytes);
 	}
 
 	/// <summary>
@@ -84,6 +81,11 @@ public unsafe sealed class Ipc : IDisposable {
 			throw new InvalidDataException($"Maximum length for the message is {DataSize} bytes.");
 		}
 
+		var message = new Message();
+		AddonIdBytes.CopyTo(new Span<Byte>(message.AddonId, AddonIdBytes.Length));
+		message.Length = (UInt32) data.Length;
+		data.CopyTo(new Span<Byte>(message.Data, data.Length));
+
 		try {
 			Mutex.WaitOne();
 		} catch (AbandonedMutexException) {
@@ -102,13 +104,8 @@ public unsafe sealed class Ipc : IDisposable {
 				var name = new String(instance.Name, 0, InstanceNameSize).TrimEnd('\0');
 				using var instanceFile = MemoryMappedFile.OpenExisting(@"Local\Windower MMF " + name, MemoryMappedFileRights.Write);
 				using var instanceView = instanceFile.CreateViewAccessor();
-				var offset = instance.Index * sizeof(Message);
-				instanceView.WriteArray(offset, Zeroes, 0, Zeroes.Length);
 
-				instanceView.WriteArray(offset, AddonIdBytes, 0, AddonIdBytes.Length);
-				instanceView.Write(offset + AddonIdSize, data.Length);
-				instanceView.WriteArray(offset + AddonIdSize + DataLengthSize, data, 0, data.Length);
-
+				instanceView.Write(instance.Index * sizeof(Message), ref message);
 				instancesView.Write(IndexOffset, (instance.Index + 1) % MessageCount);
 
 				using var instanceEvent = EventWaitHandle.OpenExisting(@"Local\Windower Event " + name);
